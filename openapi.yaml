@@ -1,0 +1,144 @@
+openapi: 3.1.0
+info:
+  title: Gudangku Favorites API
+  version: 1.0.0
+  description: API daftar favorit produk pribadi bagi pengguna terautentikasi.
+servers:
+  - url: http://localhost:8000/api
+security:
+  - bearerAuth: []
+paths:
+  /favorites:
+    get:
+      operationId: listFavorites
+      summary: Daftar favorit milik pengguna saat ini
+      responses:
+        "200":
+          description: Daftar favorit berhasil diambil.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Product"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /favorites/{productId}:
+    parameters:
+      - name: productId
+        in: path
+        required: true
+        description: ID produk yang akan disimpan atau dihapus.
+        schema:
+          type: integer
+          minimum: 1
+    post:
+      operationId: addFavorite
+      summary: Simpan produk ke daftar favorit
+      responses:
+        "201":
+          description: Produk berhasil disimpan ke favorit.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message:
+                    type: string
+                  data:
+                    $ref: "#/components/schemas/Product"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Produk sudah menjadi favorit pengguna ini.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      operationId: removeFavorite
+      summary: Hapus produk dari daftar favorit
+      description: Operasi idempoten; produk yang bukan favorit tetap menghasilkan 204.
+      responses:
+        "204":
+          description: Favorit berhasil dihapus atau sebelumnya memang tidak ada.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum token
+  schemas:
+    Product:
+      type: object
+      required: [id, name, description, price, stock, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        description:
+          type: [string, "null"]
+        price:
+          type: string
+          example: "25000.00"
+        stock:
+          type: integer
+        created_at:
+          type: [string, "null"]
+          format: date-time
+        updated_at:
+          type: [string, "null"]
+          format: date-time
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    ValidationError:
+      allOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          required: [errors]
+          properties:
+            errors:
+              type: object
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+  responses:
+    Unauthenticated:
+      description: Token autentikasi tidak ada atau tidak valid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Produk dengan ID tersebut tidak ditemukan.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ValidationError:
+      description: Parameter request tidak valid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ValidationError"
