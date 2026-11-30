@@ -6,6 +6,8 @@ import RegisterView from './Register.vue'
 import ProductForm from './components/ProductForm.vue'
 
 const products = ref([])
+const favoriteProductIds = ref(new Set())
+const pendingFavoriteIds = ref(new Set())
 const loading = ref(true)
 const error = ref('')
 const search = ref('')
@@ -17,14 +19,18 @@ const editingProduct = ref(null)
 const pendingProductAction = ref(false)
 const actionMessage = ref('')
 const actionMessageType = ref('success')
+const favoritesOnly = ref(false)
 const isAuthenticated = computed(() => Boolean(token.value))
 
 const filteredProducts = computed(() => {
   const query = search.value.trim().toLocaleLowerCase('id-ID')
+  const visibleProducts = favoritesOnly.value
+    ? products.value.filter((product) => favoriteProductIds.value.has(product.id))
+    : products.value
 
-  if (!query) return products.value
+  if (!query) return visibleProducts
 
-  return products.value.filter((product) =>
+  return visibleProducts.filter((product) =>
     [product.name, product.description]
       .filter(Boolean)
       .some((value) => value.toLocaleLowerCase('id-ID').includes(query)),
@@ -71,6 +77,53 @@ async function fetchProducts() {
   }
 }
 
+async function fetchFavorites() {
+  if (!isAuthenticated.value) {
+    favoriteProductIds.value = new Set()
+    return
+  }
+
+  try {
+    const response = await api.get('/favorites')
+    favoriteProductIds.value = new Set(response.data.data.map((product) => product.id))
+  } catch (err) {
+    actionMessage.value = err.response?.data?.message || 'Gagal mengambil daftar favorit.'
+    actionMessageType.value = 'error'
+  }
+}
+
+async function toggleFavorite(product) {
+  if (pendingFavoriteIds.value.has(product.id)) return
+
+  const pendingIds = new Set(pendingFavoriteIds.value)
+  pendingIds.add(product.id)
+  pendingFavoriteIds.value = pendingIds
+  actionMessage.value = ''
+
+  try {
+    if (favoriteProductIds.value.has(product.id)) {
+      await api.delete(`/favorites/${product.id}`)
+      const updatedIds = new Set(favoriteProductIds.value)
+      updatedIds.delete(product.id)
+      favoriteProductIds.value = updatedIds
+      actionMessage.value = `${product.name} dihapus dari favorit.`
+    } else {
+      await api.post(`/favorites/${product.id}`)
+      favoriteProductIds.value = new Set(favoriteProductIds.value).add(product.id)
+      actionMessage.value = `${product.name} disimpan ke favorit.`
+    }
+    actionMessageType.value = 'success'
+  } catch (err) {
+    actionMessage.value =
+      err.response?.data?.message || 'Favorit gagal diperbarui. Coba lagi.'
+    actionMessageType.value = 'error'
+  } finally {
+    const updatedPendingIds = new Set(pendingFavoriteIds.value)
+    updatedPendingIds.delete(product.id)
+    pendingFavoriteIds.value = updatedPendingIds
+  }
+}
+
 function openRegistration() {
   authView.value = 'register'
 }
@@ -79,7 +132,7 @@ function openLogin() {
   authView.value = 'login'
 }
 
-function handleAuthenticated(authData) {
+async function handleAuthenticated(authData) {
   if (!authData?.token || !authData?.user) {
     actionMessage.value = 'Respons login tidak menyertakan token. Coba lagi.'
     actionMessageType.value = 'error'
@@ -93,6 +146,7 @@ function handleAuthenticated(authData) {
   authView.value = ''
   actionMessage.value = 'Berhasil masuk. Fitur pengelolaan produk sudah aktif.'
   actionMessageType.value = 'success'
+  await fetchFavorites()
 
   if (pendingProductAction.value) {
     productDialog.value = true
@@ -103,6 +157,8 @@ function handleAuthenticated(authData) {
 function handleExpiredSession() {
   token.value = ''
   user.value = null
+  favoriteProductIds.value = new Set()
+  favoritesOnly.value = false
   authView.value = 'login'
   pendingProductAction.value = Boolean(productDialog.value)
   actionMessage.value = 'Sesi login tidak valid atau sudah berakhir. Silakan masuk kembali.'
@@ -123,6 +179,8 @@ async function logout() {
   } finally {
     token.value = ''
     user.value = null
+    favoriteProductIds.value = new Set()
+    favoritesOnly.value = false
     localStorage.removeItem('auth_token')
     localStorage.removeItem('auth_user')
     productDialog.value = false
@@ -170,6 +228,7 @@ async function deleteProduct(product) {
     actionMessage.value = `Produk "${product.name}" berhasil dihapus.`
     actionMessageType.value = 'success'
     await fetchProducts()
+    await fetchFavorites()
   } catch (err) {
     actionMessage.value =
       err.response?.data?.message || 'Produk gagal dihapus. Periksa sesi login dan coba lagi.'
@@ -190,6 +249,8 @@ onMounted(() => {
   }
 
   if (token.value) {
+    fetchFavorites()
+
     api.get('/user')
       .then((response) => {
         user.value = response.data.data
@@ -354,6 +415,16 @@ onBeforeUnmount(() => {
             aria-label="Cari produk"
           />
         </label>
+        <button
+          v-if="isAuthenticated"
+          class="refresh-button favorites-filter"
+          :class="{ 'favorites-filter-active': favoritesOnly }"
+          type="button"
+          :aria-pressed="favoritesOnly"
+          @click="favoritesOnly = !favoritesOnly"
+        >
+          {{ favoritesOnly ? 'Semua produk' : `Favorit (${favoriteProductIds.size})` }}
+        </button>
         <span class="result-count">
           Menampilkan <strong>{{ filteredProducts.length }}</strong> dari
           <strong>{{ products.length }}</strong> produk
@@ -390,8 +461,8 @@ onBeforeUnmount(() => {
             <path d="m30 30 10 10" />
           </svg>
         </span>
-        <h3>Produk tidak ditemukan</h3>
-        <p>Coba kata kunci lain untuk menemukan produk.</p>
+        <h3>{{ favoritesOnly && !search ? 'Belum ada favorit' : 'Produk tidak ditemukan' }}</h3>
+        <p>{{ favoritesOnly && !search ? 'Simpan produk dengan tombol favorit untuk melihatnya di sini.' : 'Coba kata kunci lain untuk menemukan produk.' }}</p>
       </div>
 
       <div v-else class="table-scroll">
@@ -424,6 +495,17 @@ onBeforeUnmount(() => {
               </td>
               <td v-if="isAuthenticated">
                 <div class="row-actions">
+                  <button
+                    class="row-button favorite-button"
+                    :class="{ 'favorite-active': favoriteProductIds.has(product.id) }"
+                    type="button"
+                    :disabled="pendingFavoriteIds.has(product.id)"
+                    :aria-label="`${favoriteProductIds.has(product.id) ? 'Hapus dari' : 'Simpan ke'} favorit: ${product.name}`"
+                    :aria-pressed="favoriteProductIds.has(product.id)"
+                    @click="toggleFavorite(product)"
+                  >
+                    {{ pendingFavoriteIds.has(product.id) ? 'Menyimpan...' : favoriteProductIds.has(product.id) ? 'Favorit' : 'Simpan' }}
+                  </button>
                   <button class="row-button edit-button" type="button" :aria-label="`Edit ${product.name}`" @click="openEditProduct(product)">Edit</button>
                   <button class="row-button delete-button" type="button" :aria-label="`Hapus ${product.name}`" @click="deleteProduct(product)">Hapus</button>
                 </div>
@@ -898,6 +980,28 @@ onBeforeUnmount(() => {
   border-color: #c9c1ff;
   background: #f7f5ff;
   color: #6f5fe0;
+}
+
+.favorites-filter-active {
+  border-color: #b9adff;
+  background: #f7f5ff;
+  color: #6f5fe0;
+}
+
+.favorite-button {
+  border-color: #f0e5c4;
+  color: #8d712d;
+}
+
+.favorite-button:hover:not(:disabled),
+.favorite-active {
+  border-color: #ead89f;
+  background: #fff9e8;
+}
+
+.favorite-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 
 .refresh-button:disabled {
