@@ -14,43 +14,50 @@ Audit 9 Desember 2026. Perbaikan di-commit ke branch main (commit a703501 dan se
   mengizinkan `.env.example`. Contoh konfigurasi root ditambahkan tanpa
   nilai rahasia.
 - Dockerfile backend sebelumnya memakai tag PHP dan Composer yang mengambang,
-  berjalan sebagai root, dan tidak menetapkan kepemilikan file runtime.
-  Tag versi dipatok, ownership `storage`, `bootstrap/cache`, dan `database`
-  disetel untuk `www-data`, lalu container berjalan sebagai pengguna itu.
+  image Debian penuh, berjalan sebagai root, dan membawa git serta composer
+  ke image akhir. Sekarang multi-stage berbasis `php:8.3.30-cli-alpine3.23`
+  dengan tag versi dipatok; git dan composer hanya ada di tahap build. Kode
+  disalin dengan `COPY --chown=www-data:www-data` dan container berjalan
+  sebagai `www-data` (baris USER dipertahankan, bukan dihapus).
 - Image nginx frontend sebelumnya memakai tag `alpine` mengambang dan port
   80. Versinya dipatok; nginx sekarang berjalan sebagai `nginx` di port 8080.
   `.dockerignore` pada kedua build context menutup `.git`, `.env`,
   `node_modules`, dan pengujian.
+- Pemindaian image dengan Trivy 0.69.3 (CRITICAL/HIGH, ignore-unfixed)
+  menemukan paket OS rentan yang sudah punya tambalan: busybox dan zlib pada
+  image backend, serta 14 CVE nginx (5 CRITICAL, 9 HIGH) pada image frontend.
+  Backend diperbaiki dengan `apk upgrade` pada tahap runtime. Pada frontend,
+  `apk upgrade` tidak membantu karena paket nginx berasal dari nginx.org dan
+  cabang 1.28 sudah tidak dirawat, sehingga image dinaikkan ke
+  `nginx:1.30.8-alpine3.24`. Pindai ulang: 0 temuan pada kedua image.
 - Compose tidak lagi mem-publish port backend dan cAdvisor: keduanya hanya
   diperlukan antar-container. Port 8080 frontend dipertahankan untuk memakai
   aplikasi; 9090 Prometheus dan 3000 Grafana dipertahankan untuk UI pemantauan.
-  Ketiganya dibatasi ke loopback host.
+  Ketiganya dibatasi ke loopback host (127.0.0.1).
 
 ## Validasi dan batasan
 
 - Bukti pemeriksaan kredensial: `.env` root ditolak oleh
   `git ls-files --error-unmatch .env` dan `git log --all -- .env` kosong;
-- pola assignment rahasia yang umum diperiksa pada seluruh ref Git serta
+  pola assignment rahasia yang umum diperiksa pada seluruh ref Git serta
   berkas terlacak, tanpa menyalin nilainya ke laporan. Tidak ada kecocokan.
 - Workflow Trivy ditambahkan untuk setiap push dan jadwal mingguan (Senin
-  03:23 UTC), dengan severity `CRITICAL,HIGH` dan `ignore-unfixed`.
+  03:23 UTC), dengan severity `CRITICAL,HIGH` dan `ignore-unfixed`; action
+  dikunci ke commit SHA.
 - Kedua image berhasil dibangun. `whoami` di container memberi `www-data`
-  (backend) dan `nginx` (frontend); ketiga direktori runtime backend terbukti
-  writable dan `nginx -t` berhasil.
+  (backend) dan `nginx` (frontend); backend berstatus healthy dan migrasi
+  database berhasil.
 - `docker compose config --quiet`, frontend type-check/build, dan 15 tes backend
   (45 assertion) berhasil. Composer audit dan npm audit bersih.
-- Hasil Trivy lokal
-  memakai versi 0.69.3 dan setelan workflow (CRITICAL/HIGH,
-  `ignore-unfixed`). Setelah dependensi diperbarui, hasil akhir: 0 temuan
+- Trivy lokal (versi 0.69.3, setelan sama dengan workflow): 0 temuan
   vulnerability pada `composer.lock` dan `package-lock.json`, 0 temuan rahasia
-  CRITICAL/HIGH, dan 0 misconfiguration pada kedua Dockerfile. Pemindaian
+  CRITICAL/HIGH, dan 0 misconfiguration pada kedua Dockerfile; pemindaian
   secret mengecualikan `.env` lokal.
-- Pemindaian pertama menemukan 3 HIGH yang dapat diperbaiki: dua advisori
-  Laravel (`CVE-2026-142610`, `CVE-2026-142612`) dan satu `follow-redirects`
-  (`CVE-2026-116689`). Laravel dinaikkan ke 12.76.0 dan `follow-redirects`
-  ke 1.16.3. Composer audit juga menemukan `symfony/yaml` rentan
-  (`CVE-2026-123792`); versinya dinaikkan ke 7.4.25. Composer dan npm audit
-  kini bersih.
+- Pemindaian dependensi pertama menemukan 3 HIGH yang dapat diperbaiki: dua
+  advisori Laravel (`CVE-2026-142610`, `CVE-2026-142612`) dan satu
+  `follow-redirects` (`CVE-2026-116689`). Laravel dinaikkan ke 12.76.0 dan
+  `follow-redirects` ke 1.16.3. Composer audit juga menemukan `symfony/yaml`
+  rentan (`CVE-2026-123792`); versinya dinaikkan ke 7.4.25.
 - Workflow belum dijalankan di GitHub karena runner Actions organisasi sedang
   tidak aktif; file workflow tersedia untuk dijalankan saat runner pulih.
 
@@ -62,8 +69,13 @@ Audit 9 Desember 2026. Perbaikan di-commit ke branch main (commit a703501 dan se
   penggantian jika metrik tersebut tidak dibutuhkan.
 - Versi image tetap berupa tag versi yang dipatok, bukan digest; tag versi
   mencegah upgrade tak disengaja tetapi bukan jaminan identitas artefak.
+  Karena itu `apk upgrade` di Dockerfile membuat hasil build bergantung pada
+  waktu build; itu diterima agar tambalan OS terbaru ikut masuk.
+- Folder `database/` pada backend tetap dimiliki `www-data` karena SQLite
+  perlu menulis file journal di folder yang sama; kode lain tetap milik root.
 - `APP_ENV=local` dan `APP_DEBUG=true` tetap untuk penggunaan UTS lokal saja;
   keduanya harus diubah sebelum aplikasi dipublikasikan.
-- Kredensial Grafana yang telah diganti pada `.env` tidak otomatis mengganti
-  password volume Grafana yang sudah diinisialisasi. Ubah password melalui
-  Grafana atau buat ulang volume hanya setelah mencadangkan data.
+- Kredensial Grafana dan database yang telah diganti pada `.env` tidak otomatis
+  mengganti password pada volume yang sudah diinisialisasi (database sempat
+  menolak login sampai volume dibuat ulang). Ubah password melalui aplikasinya
+  atau buat ulang volume hanya setelah mencadangkan data.
