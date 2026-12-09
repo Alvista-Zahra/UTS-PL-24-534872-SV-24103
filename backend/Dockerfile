@@ -33,7 +33,10 @@ FROM php:8.3.30-cli-alpine3.23
 
 # mbstring dan pdo_sqlite sudah bawaan image resmi; hanya pdo_mysql yang ditambah.
 # Paket build (PHPIZE_DEPS) dipasang dan dihapus otomatis oleh docker-php-ext-install.
-RUN docker-php-ext-install pdo_mysql
+# apk upgrade: ambil tambalan paket Alpine yang terbit setelah base image dibuat
+# (mis. busybox CVE-2026-140044, zlib CVE-2026-85091 dari hasil Trivy).
+RUN apk upgrade --no-cache \
+    && docker-php-ext-install pdo_mysql
 
 WORKDIR /var/www/html
 
