@@ -1,4 +1,4 @@
-FROM php:8.3-cli
+FROM php:8.3.30-cli-bookworm
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git unzip libsqlite3-dev libonig-dev \
@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.8.12 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
 
@@ -19,7 +19,7 @@ RUN composer install \
     --optimize-autoloader \
     --no-scripts
 
-COPY . .
+COPY --chown=www-data:www-data . .
 
 RUN mkdir -p storage/framework/cache \
     storage/framework/sessions \
@@ -28,8 +28,11 @@ RUN mkdir -p storage/framework/cache \
     bootstrap/cache \
     database \
     && touch database/database.sqlite \
-    && chmod -R 775 storage bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache database \
+    && chmod -R u+rwX,g+rwX storage bootstrap/cache database \
     && composer dump-autoload --optimize
+
+USER www-data
 
 EXPOSE 8000
 

@@ -5,5 +5,10 @@ vendor
 node_modules
 .git
 .phpunit.result.cache
+tests
+**/tests
+**/node_modules
+**/*.test.*
+**/*.spec.*
 Dockerfile
 docker-compose.yml
