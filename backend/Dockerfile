@@ -37,13 +37,10 @@ RUN docker-php-ext-install pdo_mysql
 
 WORKDIR /var/www/html
 
-# Kode aplikasi dan vendor milik root: proses www-data hanya bisa membaca, tidak mengubah.
-COPY --from=vendor /app ./
-
-# Hanya folder yang memang ditulis Laravel yang dimiliki www-data.
-COPY --from=vendor --chown=www-data:www-data /app/storage ./storage
-COPY --from=vendor --chown=www-data:www-data /app/bootstrap/cache ./bootstrap/cache
-COPY --from=vendor --chown=www-data:www-data /app/database ./database
+# Satu COPY --chown untuk seluruh aplikasi. Jangan menimpa folder yang sudah ada
+# dengan COPY --chown kedua: folder yang sudah ada tetap milik root, sehingga
+# bootstrap/cache tidak bisa ditulis dan artisan gagal saat start.
+COPY --from=vendor --chown=www-data:www-data /app ./
 
 USER www-data
 
